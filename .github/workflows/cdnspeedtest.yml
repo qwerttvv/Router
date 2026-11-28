@@ -1,0 +1,91 @@
+name: Build Nightly cdnspeedtest
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-26.04
+    env:
+      RUST_BACKTRACE: full
+
+    steps:
+
+      - name: Set Timezone
+        run: |
+          sudo timedatectl set-timezone Asia/Shanghai
+
+      - name: Checkout code
+        uses: actions/checkout@main
+        with:
+          repository: GuangYu-yu/CloudflareST-Rust
+          ref: main
+          submodules: recursive
+
+      - name: Get latest commit SHA and Prepare Release Notes
+        run: |
+          SHA_CF_RUST=$(git rev-parse HEAD)
+          echo "SHA_CF_RUST=$SHA_CF_RUST" >> "$GITHUB_ENV"
+          echo "https://github.com/GuangYu-yu/CloudflareST-Rust/commits/$SHA_CF_RUST" >> "${{ github.workspace }}-nightly_builds_release_notes.txt"
+
+      - name: System update
+        run: |
+          sudo -E apt-mark hold grub-efi-amd64-signed firefox snapd mysql* || true
+          sudo -E apt -y update --allow-unauthenticated
+          sudo -E apt -y full-upgrade
+          sudo -E apt -y install clang
+          sudo -E systemctl daemon-reload
+          sudo apt-get autoremove -y --purge
+          sudo apt-get clean
+
+      - name: Install latest UPX
+        run: |
+          UPX_VERSION=$(curl -fsSL -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" "https://api.github.com/repos/upx/upx/releases/latest" | grep '"tag_name":' | sed -E 's/.*"v([^"]+)".*/\1/')
+          curl -L -o upx.tar.xz "https://github.com/upx/upx/releases/download/v${UPX_VERSION}/upx-${UPX_VERSION}-amd64_linux.tar.xz"
+          tar -xf upx.tar.xz
+          sudo mv upx-${UPX_VERSION}-amd64_linux/upx /usr/local/bin
+
+      - name: update rust
+        run: |
+          rustup self update
+          rustup set profile minimal
+          rustup update
+          rustup toolchain install stable
+          rustup default stable
+          rustup override set stable
+          rustup target add --toolchain stable aarch64-unknown-linux-musl
+
+      - name: Install cross
+        run: cargo install cross --git https://github.com/cross-rs/cross
+
+      - name: Build aarch64-unknown-linux-musl
+        run: |
+          cargo update
+          export RUSTFLAGS="-C target-cpu=cortex-a53"
+          cross build --target aarch64-unknown-linux-musl --bin CloudflareST-Rust --release
+          mv target/aarch64-unknown-linux-musl/release/CloudflareST-Rust target/aarch64-unknown-linux-musl/release/cdnspeedtest
+          upx --lzma --best target/aarch64-unknown-linux-musl/release/cdnspeedtest
+          cd target/aarch64-unknown-linux-musl/release/
+          tar -cJvf cdnspeedtest-aarch64-unknown-linux-musl.tar.xz --mode=755 --no-same-owner cdnspeedtest
+
+      - name: Upload cdnspeedtest-aarch64-unknown-linux-musl
+        uses: actions/upload-artifact@main
+        with:
+          name: cdnspeedtest-aarch64-unknown-linux-musl
+          path: target/aarch64-unknown-linux-musl/release/cdnspeedtest-aarch64-unknown-linux-musl.tar.xz
+          compression-level: 9
+        continue-on-error: true
+
+      - name: Generate release tag
+        run: |
+          echo "release_tag=$(date +"%Y.%m.%d-%H.%M")_cdnspeedtest" >> "$GITHUB_ENV"
+
+      - name: Release
+        uses: softprops/action-gh-release@master
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: ${{ env.release_tag }}
+          files: |
+            target/aarch64-unknown-linux-musl/release/cdnspeedtest-aarch64-unknown-linux-musl.tar.xz
+          body_path: ${{ github.workspace }}-nightly_builds_release_notes.txt
+        continue-on-error: true
