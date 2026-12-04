@@ -18,3 +18,7 @@
 # echo 'src-git helloworld https://github.com/sbwml/openwrt_helloworld' >>feeds.conf.default
 
 # sed -i 's|src-git packages https://github.com/immortalwrt/packages.git|src-git packages https://github.com/immortalwrt/packages.git^bd797811a812be7b85bf03a0e63c2a2e0d178e44|g' feeds.conf.default
+
+sed -i 's|src-git packages https://github.com/immortalwrt/packages.git|src-git packages https://github.com/openwrt/packages|g' feeds.conf.default
+sed -i 's|src-git luci https://github.com/immortalwrt/luci.git|src-git luci https://github.com/openwrt/luci|g' feeds.conf.default
+
